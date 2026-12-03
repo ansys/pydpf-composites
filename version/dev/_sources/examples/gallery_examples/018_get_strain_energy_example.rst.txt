@@ -403,7 +403,7 @@ is the same as above, just for a single ply.
  .. code-block:: none
 
 
-    (None, <pyvista.plotting.plotter.Plotter object at 0x78b94d20b610>)
+    (None, <pyvista.plotting.plotter.Plotter object at 0x7c4d845e7610>)
 
 
 
@@ -460,14 +460,14 @@ described above.
  .. code-block:: none
 
 
-    (None, <pyvista.plotting.plotter.Plotter object at 0x78b94ccc6350>)
+    (None, <pyvista.plotting.plotter.Plotter object at 0x7c4d75f7e350>)
 
 
 
 
 .. rst-class:: sphx-glr-timing
 
-   **Total running time of the script:** (0 minutes 10.842 seconds)
+   **Total running time of the script:** (0 minutes 11.869 seconds)
 
 
 .. _sphx_glr_download_examples_gallery_examples_018_get_strain_energy_example.py:
