@@ -41,6 +41,7 @@ from ansys.dpf.composites.failure_criteria import (
     MaxStressCriterion,
 )
 from ansys.dpf.composites.result_definition import FailureMeasureEnum
+from ansys.dpf.composites.sampling_point import _supports_multiple_sampling_points
 from ansys.dpf.composites.sampling_point_types import FailureResult
 from ansys.dpf.composites.server_helpers import version_older_than
 
@@ -232,6 +233,33 @@ def test_sampling_point_and_time_scoping(dpf_server):
     for time, expected_max_irf in time_id_and_expected_max_irf.items():
         sp = composite_model.get_sampling_point(combined_criterion=cfc, element_id=1, time=time)
         assert max(sp.inverse_reserve_factor) == pytest.approx(expected_max_irf, abs=1e-6)
+
+
+def test_get_sampling_points(dpf_server):
+    """Sampling points evaluated in one batch match the individually evaluated ones."""
+    files = get_basic_shell_files(two_load_steps=True)
+    composite_model = CompositeModel(files, server=dpf_server)
+    cfc = CombinedFailureCriterion(
+        "max strain & max stress", [MaxStrainCriterion(), MaxStressCriterion()]
+    )
+    element_ids = [3, 1, 4, 3]
+
+    if not _supports_multiple_sampling_points(dpf_server):
+        with pytest.raises(RuntimeError, match="get_sampling_points requires a DPF server"):
+            composite_model.get_sampling_points(cfc, element_ids)
+        return
+
+    sampling_points = composite_model.get_sampling_points(cfc, element_ids, time=1.5)
+
+    assert [sp.element_id for sp in sampling_points] == element_ids
+    for element_id, sp in zip(element_ids, sampling_points):
+        assert sp.is_uptodate
+        assert sp.results[0]["element_label"] == element_id
+        reference = composite_model.get_sampling_point(cfc, element_id, time=1.5)
+        assert sp.results == reference.results
+        assert sp.spots_per_ply == reference.spots_per_ply
+
+    assert composite_model.get_sampling_points(cfc, []) == []
 
 
 def test_sampling_point_with_default_unit_system(dpf_server):

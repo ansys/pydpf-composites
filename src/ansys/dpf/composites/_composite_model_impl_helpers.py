@@ -23,6 +23,8 @@
 """Composite Model Interface."""
 # New interface after 2023 R2
 from collections.abc import Callable, Sequence
+import functools
+import inspect
 from typing import Any
 from warnings import warn
 
@@ -35,16 +37,21 @@ from .constants import FAILURE_LABEL, REF_SURFACE_NAME, TIME_LABEL, FailureOutpu
 def _deprecated_composite_definition_label(func: Callable[..., Any]) -> Any:
     """Emit a warning when the deprecated ``composite_definition_label`` is used."""
     function_arg = "composite_definition_label"
+    signature = inspect.signature(func)
 
+    @functools.wraps(func)
     def inner(*args: Sequence[Any], **kwargs: Sequence[Any]) -> Any:
-        if function_arg in kwargs.keys():
-            if kwargs[function_arg]:
-                warn(
-                    f"Use of {function_arg} is deprecated. Function {func.__name__}."
-                    " can be called without this argument.",
-                    category=DeprecationWarning,
-                    stacklevel=2,
-                )
+        # The label can be passed positionally (for example by CompositeModel),
+        # so bind against the signature instead of only inspecting kwargs.
+        bound_args = signature.bind_partial(*args, **kwargs)
+        if bound_args.arguments.get(function_arg):
+            warn(
+                f"Use of {function_arg} is deprecated. Function {func.__name__}"
+                " can be called without this argument.",
+                category=DeprecationWarning,
+                # Point to the caller of the public CompositeModel method.
+                stacklevel=3,
+            )
         return func(*args, **kwargs)
 
     return inner

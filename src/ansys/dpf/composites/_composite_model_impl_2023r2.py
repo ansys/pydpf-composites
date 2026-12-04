@@ -54,6 +54,7 @@ from .layup_info.material_properties import (
     get_constant_property_dict,
 )
 from .result_definition import FailureMeasureEnum, ResultDefinition, ResultDefinitionScope
+from .sampling_point import _MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED
 from .sampling_point_2023r2 import SamplingPoint2023R2
 from .sampling_point_types import SamplingPoint
 from .server_helpers import upload_continuous_fiber_composite_files_to_server
@@ -421,6 +422,34 @@ class CompositeModelImpl2023R2:
         )
 
         return SamplingPoint2023R2("Sampling Point", rd, self._unit_system, server=self._server)
+
+    def get_sampling_points(
+        self,
+        combined_criterion: CombinedFailureCriterion,
+        element_ids: Sequence[int],
+        time: float | None = None,
+        composite_definition_label: str | None = None,
+    ) -> list[SamplingPoint]:
+        """Get sampling points for several element IDs and failure criteria.
+
+        This method is not supported by this server version.
+
+        Parameters
+        ----------
+        combined_criterion:
+            Combined failure criterion to evaluate.
+        element_ids:
+            Element IDs or labels of the sampling points.
+        time:
+            Time or frequency at which to evaluate the sampling points. If ``None``,
+            the last time or frequency in the result file is used.
+        composite_definition_label:
+            Label of the composite definition, which is the
+            dictionary key in the :attr:`.ContinuousFiberCompositesFiles.composite`
+            attribute. This parameter is only required for assemblies.
+            See the note about assemblies in the description for the :class:`CompositeModel` class.
+        """
+        raise RuntimeError(_MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED)
 
     def get_element_info(
         self, element_id: int, composite_definition_label: str | None = None

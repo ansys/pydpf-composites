@@ -283,6 +283,46 @@ class CompositeModel:
             combined_criterion, element_id, time, composite_definition_label
         )
 
+    def get_sampling_points(
+        self,
+        combined_criterion: CombinedFailureCriterion,
+        element_ids: Sequence[int],
+        time: float | None = None,
+        composite_definition_label: str | None = None,
+    ) -> list[SamplingPoint]:
+        """Get sampling points for several element IDs and failure criteria.
+
+        This method is equivalent to calling :meth:`get_sampling_point` for each
+        element, but it is much faster for many elements: the sampling points of
+        layered shell elements are evaluated together in a single call.
+        This method requires a DPF server that supports the evaluation of
+        several sampling points at once (Ansys 2027 R2 or later). For large models,
+        call this method for chunks of elements to limit the memory usage.
+
+        Parameters
+        ----------
+        combined_criterion:
+            Combined failure criterion to evaluate.
+        element_ids:
+            Element IDs or labels of the sampling points.
+        time:
+            Time or frequency at which to evaluate the sampling points. If ``None``,
+            the last time or frequency in the result file is used.
+        composite_definition_label:
+            Label of the composite definition, which is the
+            dictionary key in the :attr:`.ContinuousFiberCompositesFiles.composite`
+            attribute. This parameter is only required for assemblies.
+            See the note about assemblies in the description for the :class:`CompositeModel` class.
+
+        Returns
+        -------
+        :
+            Sampling points in the order of ``element_ids``.
+        """
+        return self._implementation.get_sampling_points(
+            combined_criterion, element_ids, time, composite_definition_label
+        )
+
     def get_element_info(
         self, element_id: int, composite_definition_label: str | None = None
     ) -> ElementInfo | None:
