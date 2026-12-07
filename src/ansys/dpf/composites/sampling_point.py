@@ -53,7 +53,6 @@ from .sampling_point_types import FailureResult, SamplingPoint, SamplingPointFig
 from .server_helpers import version_equal_or_later
 from .unit_system import get_unit_system
 
-
 _SAMPLING_POINTS_OUTPUT_PIN = 1
 
 _MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED = (
@@ -64,7 +63,7 @@ _MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED = (
 
 
 def _supports_multiple_sampling_points(server: Any) -> bool:
-    """Whether ``composite::evaluate_sampling_point`` can evaluate several shell elements at once."""
+    """Whether ``composite::evaluate_sampling_point`` can evaluate several shells at once."""
     operator = dpf.Operator("composite::evaluate_sampling_point", server=server)
     return _SAMPLING_POINTS_OUTPUT_PIN in operator.specification.outputs
 
@@ -79,14 +78,16 @@ def _evaluate_sampling_points(
     layup_provider: dpf.Operator,
     rst_streams_provider: dpf.Operator,
     unit_system: Any,
-    multiple_sampling_points: bool = False,
 ) -> list[Any]:
     """Run the sampling point operator network and return the parsed JSON results.
 
-    By default, ``element_scope`` defines one sampling point: its first element is the
+    For shell elements, each element of ``element_scope`` is a sampling point. For solid
+    elements, ``element_scope`` defines one sampling point: its first element is the
     sampling element, and the other elements are the rest of its solid stack.
-    If ``multiple_sampling_points`` is ``True``, each (shell) element of ``element_scope``
-    is a sampling point. The result is a list with one entry per sampling point.
+    The result is a list with one entry per sampling point.
+
+    Several shell elements can only be evaluated at once if the server supports it
+    (see :func:`_supports_multiple_sampling_points`).
     """
     scope_config_reader_op = dpf.Operator("composite::scope_config_reader")
     scope_config = dpf.DataTree()
@@ -116,9 +117,7 @@ def _evaluate_sampling_points(
     # pylint: disable=protected-access
     if version_equal_or_later(meshed_region._server, "8.0"):
         layup_model_context = _get_layup_model_context(layup_provider)
-        evaluate_failure_criterion_per_scope_op.inputs.layup_model_context_type(
-            layup_model_context
-        )
+        evaluate_failure_criterion_per_scope_op.inputs.layup_model_context_type(layup_model_context)
     else:
         evaluate_failure_criterion_per_scope_op.inputs.has_layup_provider(True)
     evaluate_failure_criterion_per_scope_op.inputs.section_data_container(
@@ -169,12 +168,14 @@ def _evaluate_sampling_points(
     sampling_point_evaluator.inputs.extract_max_failure_per_layer(False)
     sampling_point_evaluator.inputs.check_mechanical_unit_system(False)
 
-    sampling_point_to_json_converter = dpf.Operator("composite::convert_sampling_point_to_json")
-    sampling_point_to_json_converter.connect(
-        0,
-        sampling_point_evaluator,
-        _SAMPLING_POINTS_OUTPUT_PIN if multiple_sampling_points else 0,
+    # Older servers only provide output pin 0, which holds a single sampling point.
+    output_pin = (
+        _SAMPLING_POINTS_OUTPUT_PIN
+        if _SAMPLING_POINTS_OUTPUT_PIN in sampling_point_evaluator.specification.outputs
+        else 0
     )
+    sampling_point_to_json_converter = dpf.Operator("composite::convert_sampling_point_to_json")
+    sampling_point_to_json_converter.connect(0, sampling_point_evaluator, output_pin)
 
     return cast(
         list[Any],
@@ -522,12 +523,9 @@ class SamplingPointNew(SamplingPoint):
             rst_streams_provider=self._rst_streams_provider,
             unit_system=self._unit_system,
         )
-        if not results or len(results) == 0:
-            raise RuntimeError(f"Sampling point {self.name} has no results.")
-        if results and len(results) > 1:
+        if len(results) != 1:
             raise RuntimeError(
-                f"Sampling point {self.name} is scoped to more than one element,"
-                f" which is not yet supported."
+                f"Sampling point {self.name} expected exactly one result, got {len(results)}."
             )
         self._set_results(results)
 
@@ -801,7 +799,6 @@ def _get_shell_sampling_points(
         layup_provider=layup_provider,
         rst_streams_provider=rst_streams_provider,
         unit_system=unit_system,
-        multiple_sampling_points=True,
     )
     results_by_element_id = {int(entry["element_label"]): entry for entry in results}
     for sampling_point in sampling_points:
