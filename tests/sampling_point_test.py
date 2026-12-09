@@ -34,6 +34,7 @@ from ansys.dpf.composites.constants import FailureOutput, Spot
 from ansys.dpf.composites.data_sources import (
     CompositeDefinitionFiles,
     ContinuousFiberCompositesFiles,
+    get_composite_files_from_workbench_result_folder,
 )
 from ansys.dpf.composites.failure_criteria import (
     CombinedFailureCriterion,
@@ -260,6 +261,26 @@ def test_get_sampling_points(dpf_server):
         assert sp.spots_per_ply == reference.spots_per_ply
 
     assert composite_model.get_sampling_points(cfc, []) == []
+
+
+def test_sampling_point_change_element_type(dpf_server):
+    """Changing the element ID switches between shell and solid stack evaluation."""
+    if version_older_than(dpf_server, "11.0"):
+        pytest.skip("Solid elements use SamplingPointSolidStack before DPF server 11.0.")
+
+    files = get_composite_files_from_workbench_result_folder(
+        pathlib.Path(__file__).parent / "data" / "workflow_example" / "assembly"
+    )
+    composite_model = CompositeModel(files, server=dpf_server)
+    cfc = CombinedFailureCriterion("max stress", [MaxStressCriterion()])
+    shell_element_id = 1
+    solid_element_id = 5
+
+    sampling_point = composite_model.get_sampling_point(cfc, shell_element_id)
+    for element_id in [solid_element_id, shell_element_id]:
+        sampling_point.element_id = element_id
+        reference = composite_model.get_sampling_point(cfc, element_id)
+        assert sampling_point.results == reference.results
 
 
 def test_sampling_point_with_default_unit_system(dpf_server):

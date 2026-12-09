@@ -45,7 +45,7 @@ from ._sampling_point_helpers import (
 )
 from .constants import Spot
 from .failure_criteria import CombinedFailureCriterion
-from .layup_info import ElementInfo, SolidStackProvider
+from .layup_info import ElementInfo, ElementInfoProviderProtocol, SolidStackProvider
 from .layup_info._layup_info import _get_layup_model_context
 from .layup_info.material_operators import MaterialOperators
 from .result_definition import FailureMeasureEnum
@@ -265,15 +265,19 @@ class SamplingPointNew(SamplingPoint):
         default_unit_system: UnitSystem | None = None,
         time: float | None = None,
         unit_system: Any = None,
+        element_info_provider: ElementInfoProviderProtocol | None = None,
     ):
         """Create a ``SamplingPoint`` object.
 
         ``unit_system`` is the already resolved unit system of the result file. If it is
         ``None``, it is read from the result file (or ``default_unit_system`` is used).
+        ``element_info_provider`` is used to update the element information when
+        :attr:`element_id` is changed.
         """
         self._name = name
         self._element_id = element_info.id
         self._element_info = element_info
+        self._element_info_provider = element_info_provider
         self._time = time
         self._combined_criterion = combined_criterion
 
@@ -309,6 +313,12 @@ class SamplingPointNew(SamplingPoint):
 
     @element_id.setter
     def element_id(self, value: int) -> None:
+        # The element info decides whether the element is evaluated as a shell or a solid stack.
+        if self._element_info_provider is not None:
+            element_info = self._element_info_provider.get_element_info(value)
+            if element_info is None:
+                raise RuntimeError(f"Element {value} is not supported by the sampling point.")
+            self._element_info = element_info
         self._element_id = value
         self._is_uptodate = False
 
@@ -764,6 +774,7 @@ def _get_shell_sampling_points(
     rst_streams_provider: dpf.Operator,
     default_unit_system: UnitSystem | None = None,
     time: float | None = None,
+    element_info_provider: ElementInfoProviderProtocol | None = None,
 ) -> list[SamplingPointNew]:
     """Create sampling points for shell elements and evaluate them in one operator run."""
     if not element_infos:
@@ -785,6 +796,7 @@ def _get_shell_sampling_points(
             default_unit_system=default_unit_system,
             time=time,
             unit_system=unit_system,
+            element_info_provider=element_info_provider,
         )
         sampling_points.append(sampling_point)
 

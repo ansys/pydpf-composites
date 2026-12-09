@@ -551,6 +551,7 @@ class CompositeModelImpl:
                 rst_streams_provider=self.get_rst_streams_provider(),
                 default_unit_system=self._unit_system,
                 time=time,
+                element_info_provider=self._element_info_provider,
             )
 
     @_deprecated_composite_definition_label
@@ -611,6 +612,7 @@ class CompositeModelImpl:
                 rst_streams_provider=self.get_rst_streams_provider(),
                 default_unit_system=self._unit_system,
                 time=time,
+                element_info_provider=self._element_info_provider,
             )
         )
         return [
