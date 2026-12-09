@@ -245,7 +245,7 @@ def test_get_sampling_points(dpf_server):
     element_ids = [3, 1, 4, 3]
 
     if not _supports_multiple_sampling_points(dpf_server):
-        with pytest.raises(RuntimeError, match="get_sampling_points requires a DPF server"):
+        with pytest.raises(RuntimeError, match="several sampling points at once requires"):
             composite_model.get_sampling_points(cfc, element_ids)
         return
 

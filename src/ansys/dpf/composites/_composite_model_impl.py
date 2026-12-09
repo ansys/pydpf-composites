@@ -76,7 +76,7 @@ from .server_helpers import (
     version_equal_or_later,
     version_older_than,
 )
-from .unit_system import get_unit_system
+from .unit_system import UnitSystemProvider, get_unit_system
 
 
 class CompositeModelImpl:
@@ -257,6 +257,11 @@ class CompositeModelImpl:
         Type can be one of the following values: ``NOT_AVAILABLE``, ``ACP``, ``RST``, ``MIXED``.
         """
         return self._layup_model_type
+
+    @property
+    def unit_system(self) -> UnitSystemProvider:
+        """Unit system of the results (from the result file or the default unit system)."""
+        return self._unit_system
 
     @property
     def solver_type(self) -> SolverType:

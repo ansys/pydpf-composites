@@ -43,6 +43,7 @@ from .layup_info.material_operators import MaterialOperators
 from .layup_info.material_properties import MaterialMetadata, MaterialProperty
 from .result_definition import FailureMeasureEnum
 from .sampling_point_types import SamplingPoint
+from .unit_system import UnitSystemProvider
 
 
 class CompositeModel:
@@ -207,6 +208,15 @@ class CompositeModel:
         """
         return self._implementation.layup_model_type
 
+    @property
+    def unit_system(self) -> UnitSystemProvider:
+        """Unit system of the results.
+
+        This is the unit system of the result file, or the ``default_unit_system`` passed
+        to the constructor if the result file does not define a unit system.
+        """
+        return self._implementation.unit_system
+
     def evaluate_failure_criteria(
         self,
         combined_criterion: CombinedFailureCriterion,
@@ -298,6 +308,9 @@ class CompositeModel:
         This method requires a DPF server that supports the evaluation of
         several sampling points at once (Ansys 2027 R2 or later). For large models,
         call this method for chunks of elements to limit the memory usage.
+        To get the classical laminate theory inputs of many elements, use
+        :func:`.clt_analysis.get_clt_inputs` instead, which avoids creating the
+        sampling points on the client.
 
         Parameters
         ----------

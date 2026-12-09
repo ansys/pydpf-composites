@@ -267,6 +267,11 @@ class CompositeModelImpl2023R2:
         )
 
     @property
+    def unit_system(self) -> UnitSystemProvider:
+        """Unit system of the results (from the result file or the default unit system)."""
+        return self._unit_system
+
+    @property
     def solver_type(self) -> SolverType:
         """Get the type of solver used to generate the result file."""
         if self._core_model.metadata.data_sources.result_key == D3PLOT_KEY_AND_FILENAME:

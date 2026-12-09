@@ -10,6 +10,7 @@ For in-depth documentation on the different failure criteria, refer to the ACP h
 .. toctree::
     :maxdepth: 2
 
+    clt_analysis
     composite_model
     composite_scope
     constants

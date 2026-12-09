@@ -56,15 +56,15 @@ from .unit_system import get_unit_system
 _SAMPLING_POINTS_OUTPUT_PIN = 1
 
 _MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED = (
-    "get_sampling_points requires a DPF server whose composites plugin can evaluate "
-    "several sampling points at once (Ansys 2027 R2 or later). Update the DPF server or "
+    "Evaluating several sampling points at once requires a DPF server whose composites "
+    "plugin supports it (Ansys 2027 R2 or later). Update the DPF server or "
     "call get_sampling_point for each element."
 )
 
 
 def _supports_multiple_sampling_points(server: Any) -> bool:
     """Whether ``composite::evaluate_sampling_point`` can evaluate several shells at once."""
-    # The operator composite::evaluate_sampling_point has been implemented starting from version 7.0 (2024 R1)
+    # The operator composite::evaluate_sampling_point is available since version 7.0 (2024 R1).
     # Batch evaluation of multiple sampling points is supported since 2027 R2.
     if version_equal_or_later(server, "7.0"):
         operator = dpf.Operator("composite::evaluate_sampling_point", server=server)
@@ -72,7 +72,7 @@ def _supports_multiple_sampling_points(server: Any) -> bool:
     return False
 
 
-def _evaluate_sampling_points(
+def _get_sampling_point_evaluator(
     *,
     element_scope: dpf.Scoping,
     combined_criterion: CombinedFailureCriterion,
@@ -82,13 +82,12 @@ def _evaluate_sampling_points(
     layup_provider: dpf.Operator,
     rst_streams_provider: dpf.Operator,
     unit_system: Any,
-) -> list[Any]:
-    """Run the sampling point operator network and return the parsed JSON results.
+) -> dpf.Operator:
+    """Build the operator network that evaluates the sampling points of ``element_scope``.
 
     For shell elements, each element of ``element_scope`` is a sampling point. For solid
     elements, ``element_scope`` defines one sampling point: its first element is the
     sampling element, and the other elements are the rest of its solid stack.
-    The result is a list with one entry per sampling point.
 
     Several shell elements can only be evaluated at once if the server supports it
     (see :func:`_supports_multiple_sampling_points`).
@@ -171,7 +170,16 @@ def _evaluate_sampling_points(
     )
     sampling_point_evaluator.inputs.extract_max_failure_per_layer(False)
     sampling_point_evaluator.inputs.check_mechanical_unit_system(False)
+    return sampling_point_evaluator
 
+
+def _evaluate_sampling_points(**network_args: Any) -> list[Any]:
+    """Run the sampling point operator network and return the parsed JSON results.
+
+    ``network_args`` are the arguments of :func:`_get_sampling_point_evaluator`.
+    The result is a list with one entry per sampling point.
+    """
+    sampling_point_evaluator = _get_sampling_point_evaluator(**network_args)
     # Older servers only provide output pin 0, which holds a single sampling point.
     output_pin = (
         _SAMPLING_POINTS_OUTPUT_PIN
