@@ -64,8 +64,12 @@ _MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED = (
 
 def _supports_multiple_sampling_points(server: Any) -> bool:
     """Whether ``composite::evaluate_sampling_point`` can evaluate several shells at once."""
-    operator = dpf.Operator("composite::evaluate_sampling_point", server=server)
-    return _SAMPLING_POINTS_OUTPUT_PIN in operator.specification.outputs
+    # The operator composite::evaluate_sampling_point has been implemented starting from version 7.0 (2024 R1)
+    # Batch evaluation of multiple sampling points is supported since 2027 R2.
+    if version_equal_or_later(server, "7.0"):
+        operator = dpf.Operator("composite::evaluate_sampling_point", server=server)
+        return _SAMPLING_POINTS_OUTPUT_PIN in operator.specification.outputs
+    return False
 
 
 def _evaluate_sampling_points(
@@ -768,8 +772,6 @@ def _get_shell_sampling_points(
     """Create sampling points for shell elements and evaluate them in one operator run."""
     if not element_infos:
         return []
-    if not all(element_info.is_shell for element_info in element_infos):
-        raise ValueError("Only shell elements can be evaluated in a single sampling point run.")
 
     unit_system = get_unit_system(rst_streams_provider, default_unit_system)
     sampling_points = []
@@ -802,8 +804,6 @@ def _get_shell_sampling_points(
     )
     results_by_element_id = {int(entry["element_label"]): entry for entry in results}
     for sampling_point in sampling_points:
-        entry = results_by_element_id.get(sampling_point.element_id)
-        if entry is None:
-            raise RuntimeError(f"Sampling point {sampling_point.name} has no results.")
-        sampling_point._set_results([entry])  # pylint: disable=protected-access
+        # pylint: disable=protected-access
+        sampling_point._set_results([results_by_element_id[sampling_point.element_id]])
     return sampling_points
