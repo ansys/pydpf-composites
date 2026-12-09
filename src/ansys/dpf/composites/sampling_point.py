@@ -805,5 +805,5 @@ def _get_shell_sampling_points(
         entry = results_by_element_id.get(sampling_point.element_id)
         if entry is None:
             raise RuntimeError(f"Sampling point {sampling_point.name} has no results.")
-        sampling_point._set_results([entry])
+        sampling_point._set_results([entry])  # pylint: disable=protected-access
     return sampling_points
