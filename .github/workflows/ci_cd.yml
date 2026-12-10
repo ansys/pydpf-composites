@@ -33,6 +33,11 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
         with:
+          # Use the lowest Python version in case some dependencies
+          # resolve differently depending on the Python version, and
+          # use invalid Syntax for 3.11 on the newer version.
+          # The mypy checks would fail on newer Python versions since
+          # it detects this invalid syntax.
           python-version: "3.11"
       - name: Install dependencies
         run: |
@@ -55,6 +60,9 @@ jobs:
     runs-on: "ubuntu-latest"
     strategy:
       matrix:
+        # We can't test on windows because it is not possible to run linux
+        # docker images on the windows agents. See the issue
+        # https://github.com/actions/runner-images/issues/1143
         python-version: ['3.11', '3.12', '3.13', '3.14']
         container-tag: [ 'latest' ]
         include:
@@ -82,7 +90,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: "Pull pydpf container(s)"
-        run: |
+        # 2023r2_pre1 is used to test backward compatibility. Also update testenv in tox.ini
+        # if other containers must be tested.
+        run:  |
           docker pull ghcr.io/ansys/pydpf-composites:${{ matrix.container-tag }}
 
       - name: "Checkout the project"
@@ -99,6 +109,7 @@ jobs:
           pipx install --force --python "$(which python)" poetry==2.2.1
 
       - name: "Test with tox"
+        # Only the tox environment specified in the tox.ini gh-actions is run
         run: |
           tox
         env:
@@ -110,6 +121,16 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.xml
+
+      # enable for debugging purposes. Ensure that the output does not contain
+      # pipeline secrets.
+      # - name: "Upload server output"
+      #  if: always()
+      #  uses: actions/upload-artifact@v7
+      #  with:
+      #    name: server_output
+      #    path: tests/logs/*_log_*.txt
+      #    retention-days: 7
 
   tests_minimal_version:
     name: "Test with lower-bound dependency versions"
@@ -245,6 +266,7 @@ jobs:
     name: "Release project"
     if: github.event_name == 'push' && contains(github.ref, 'refs/tags/v')
     needs: [build-library, build-wheelhouse]
+    runs-on: ubuntu-latest
     steps:
 
       - name: "Release to the public PyPI repository"
