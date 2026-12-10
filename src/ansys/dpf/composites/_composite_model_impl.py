@@ -63,7 +63,12 @@ from .layup_info.material_properties import (
     get_material_metadata,
 )
 from .result_definition import FailureMeasureEnum
-from .sampling_point import SamplingPointNew
+from .sampling_point import (
+    _MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED,
+    SamplingPointNew,
+    _get_shell_sampling_points,
+    _supports_multiple_sampling_points,
+)
 from .sampling_point_solid_stack import SamplingPointSolidStack
 from .sampling_point_types import SamplingPoint
 from .server_helpers import (
@@ -71,7 +76,7 @@ from .server_helpers import (
     version_equal_or_later,
     version_older_than,
 )
-from .unit_system import get_unit_system
+from .unit_system import UnitSystemProvider, get_unit_system
 
 
 class CompositeModelImpl:
@@ -252,6 +257,11 @@ class CompositeModelImpl:
         Type can be one of the following values: ``NOT_AVAILABLE``, ``ACP``, ``RST``, ``MIXED``.
         """
         return self._layup_model_type
+
+    @property
+    def unit_system(self) -> UnitSystemProvider:
+        """Unit system of the results (from the result file or the default unit system)."""
+        return self._unit_system
 
     @property
     def solver_type(self) -> SolverType:
@@ -547,6 +557,75 @@ class CompositeModelImpl:
                 default_unit_system=self._unit_system,
                 time=time,
             )
+
+    @_deprecated_composite_definition_label
+    def get_sampling_points(
+        self,
+        combined_criterion: CombinedFailureCriterion,
+        element_ids: Sequence[int],
+        time: float | None = None,
+        composite_definition_label: str | None = None,
+    ) -> list[SamplingPoint]:
+        """Get sampling points for several element IDs and failure criteria.
+
+        The sampling points of shell elements are evaluated together in a single
+        run of the DPF operators, which is much faster than evaluating them one by one.
+        Solid elements are evaluated individually.
+
+        Parameters
+        ----------
+        combined_criterion:
+            Combined failure criterion to evaluate.
+        element_ids:
+            Element IDs or labels of the sampling points.
+        time:
+            Time or frequency to evaluate the sampling points at. The default
+            is ``None``, in which case the last time or frequency in the result
+            file is used.
+        composite_definition_label:
+            Label of the composite definition, which is the
+            dictionary key in the :attr:`.ContinuousFiberCompositesFiles.composite`
+            attribute. This parameter is only required for assemblies.
+            See the note about assemblies in the description for the :class:`CompositeModel` class.
+
+        Returns
+        -------
+        :
+            Sampling points in the order of ``element_ids``.
+        """
+        if self.solver_type != SolverType.MAPDL:
+            raise RuntimeError("get_sampling_points is implemented for MAPDL results only.")
+        if not _supports_multiple_sampling_points(self._server):
+            raise RuntimeError(_MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED)
+
+        element_infos = []
+        for element_id in element_ids:
+            element_info = self.get_element_info(element_id)
+            if element_info is None:
+                raise RuntimeError(f"Element {element_id} is not supported by the sampling point.")
+            element_infos.append(element_info)
+
+        shell_infos = [element_info for element_info in element_infos if element_info.is_shell]
+        shell_sampling_points = iter(
+            _get_shell_sampling_points(
+                element_infos=shell_infos,
+                combined_criterion=combined_criterion,
+                material_operators=self.material_operators,
+                meshed_region=self.get_mesh(),
+                layup_provider=self._layup_provider,
+                rst_streams_provider=self.get_rst_streams_provider(),
+                default_unit_system=self._unit_system,
+                time=time,
+            )
+        )
+        return [
+            (
+                next(shell_sampling_points)
+                if element_info.is_shell
+                else self.get_sampling_point(combined_criterion, element_info.id, time)
+            )
+            for element_info in element_infos
+        ]
 
     @_deprecated_composite_definition_label
     def get_element_info(
