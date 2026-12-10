@@ -28,7 +28,6 @@ import pytest
 from ansys.dpf.composites.clt_analysis import get_clt_input_from_sampling_point, get_clt_inputs
 from ansys.dpf.composites.composite_model import CompositeModel
 from ansys.dpf.composites.failure_criteria import CombinedFailureCriterion, MaxStressCriterion
-from ansys.dpf.composites.sampling_point import _supports_multiple_sampling_points
 from ansys.dpf.composites.server_helpers import version_older_than
 
 from .helper import get_basic_shell_files
@@ -37,17 +36,19 @@ from .sampling_point_solid_stack_test import get_fc as get_solid_fc
 from .sampling_point_solid_stack_test import get_file_paths as get_solid_file_paths
 
 
+@pytest.fixture(autouse=True)
+def require_clt_support(dpf_server):
+    """Skip CLT tests on servers older than Ansys 2027 R2."""
+    if version_older_than(dpf_server, "2027.2.0"):
+        pytest.skip("CLT analysis requires Ansys 2027 R2 or later.")
+
+
 def test_get_clt_inputs(dpf_server):
     """CLT inputs evaluated in one batch match the ones of individual sampling points."""
     files = get_basic_shell_files(two_load_steps=True)
     composite_model = CompositeModel(files, server=dpf_server)
     cfc = CombinedFailureCriterion("max stress", [MaxStressCriterion()])
     element_ids = [3, 1, 4, 3]
-
-    if not _supports_multiple_sampling_points(dpf_server):
-        with pytest.raises(RuntimeError, match="several sampling points at once requires"):
-            get_clt_inputs(composite_model, cfc, element_ids)
-        return
 
     clt_inputs = get_clt_inputs(composite_model, cfc, element_ids, time=1.5)
 
@@ -75,14 +76,11 @@ def test_get_clt_input_from_sampling_point(dpf_server):
     clt_input = get_clt_input_from_sampling_point(sampling_point, server=dpf_server)
 
     assert clt_input["element_label"] == 3
-    if _supports_multiple_sampling_points(dpf_server):
-        assert clt_input == get_clt_inputs(composite_model, cfc, [3], time=1.5)[0]
+    assert clt_input == get_clt_inputs(composite_model, cfc, [3], time=1.5)[0]
 
 
 def test_get_clt_input_from_solid_sampling_point(dpf_server):
     """Solid sampling points are rejected because they have no laminate forces."""
-    if version_older_than(dpf_server, "10.0"):
-        pytest.skip("Sampling point for solids is supported since version 10.0 (2025 R2).")
     composite_model = CompositeModel(get_solid_file_paths(), server=dpf_server)
     sampling_point = composite_model.get_sampling_point(
         get_solid_fc(), ELEMENT_OF_LAYERED_STACK, time=1
