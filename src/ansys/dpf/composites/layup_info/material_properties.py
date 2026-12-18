@@ -46,6 +46,7 @@ from ._layup_info import get_element_info_provider
 class MaterialProperty(str, Enum):
     """Provides the material properties that are available."""
 
+    Density = "density"
     Engineering_Constants_E1 = "young_modulus_x_direction"
     Engineering_Constants_E2 = "young_modulus_y_direction"
     Engineering_Constants_E3 = "young_modulus_z_direction"
