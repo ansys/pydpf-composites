@@ -90,11 +90,14 @@ def test_material_properties(dpf_server):
     material_property = MaterialProperty.Strain_Limits_eXt
 
     property_dict = get_constant_property_dict(
-        material_properties=[material_property],
+        material_properties=[material_property, MaterialProperty.Density],
         materials_provider=setup_result.material_provider,
         data_source_or_streams_provider=setup_result.streams_provider,
         mesh=setup_result.mesh,
     )
+    densities = sorted(properties[MaterialProperty.Density] for properties in property_dict.values())
+    assert densities == pytest.approx([80.0, 1451.0, 1490.0])
+
     result_field = dpf.field.Field(location=dpf.locations.elemental, nature=dpf.natures.scalar)
 
     element_info_provider = get_element_info_provider(

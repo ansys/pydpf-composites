@@ -43,6 +43,7 @@ from .layup_info.material_operators import MaterialOperators
 from .layup_info.material_properties import MaterialMetadata, MaterialProperty
 from .result_definition import FailureMeasureEnum
 from .sampling_point_types import SamplingPoint
+from .unit_system import UnitSystemProvider
 
 
 class CompositeModel:
@@ -207,6 +208,15 @@ class CompositeModel:
         """
         return self._implementation.layup_model_type
 
+    @property
+    def unit_system(self) -> UnitSystemProvider:
+        """Unit system of the results.
+
+        This is the unit system of the result file, or the ``default_unit_system`` passed
+        to the constructor if the result file does not define a unit system.
+        """
+        return self._implementation.unit_system
+
     def evaluate_failure_criteria(
         self,
         combined_criterion: CombinedFailureCriterion,
@@ -281,6 +291,49 @@ class CompositeModel:
         """
         return self._implementation.get_sampling_point(
             combined_criterion, element_id, time, composite_definition_label
+        )
+
+    def get_sampling_points(
+        self,
+        combined_criterion: CombinedFailureCriterion,
+        element_ids: Sequence[int],
+        time: float | None = None,
+        composite_definition_label: str | None = None,
+    ) -> list[SamplingPoint]:
+        """Get sampling points for several element IDs and failure criteria.
+
+        This method is equivalent to calling :meth:`get_sampling_point` for each
+        element, but it is much faster for many elements: the sampling points of
+        layered shell elements are evaluated together in a single call.
+        This method requires a DPF server that supports the evaluation of
+        several sampling points at once (Ansys 2027 R2 or later). For large models,
+        call this method for chunks of elements to limit the memory usage.
+        To get the classical laminate theory inputs of many elements, use
+        :func:`.clt_analysis.get_clt_inputs` instead, which avoids creating the
+        sampling points on the client.
+
+        Parameters
+        ----------
+        combined_criterion:
+            Combined failure criterion to evaluate.
+        element_ids:
+            Element IDs or labels of the sampling points.
+        time:
+            Time or frequency at which to evaluate the sampling points. If ``None``,
+            the last time or frequency in the result file is used.
+        composite_definition_label:
+            Label of the composite definition, which is the
+            dictionary key in the :attr:`.ContinuousFiberCompositesFiles.composite`
+            attribute. This parameter is only required for assemblies.
+            See the note about assemblies in the description for the :class:`CompositeModel` class.
+
+        Returns
+        -------
+        :
+            Sampling points in the order of ``element_ids``.
+        """
+        return self._implementation.get_sampling_points(
+            combined_criterion, element_ids, time, composite_definition_label
         )
 
     def get_element_info(

@@ -23,7 +23,7 @@
 """Wrapper for the sampling point operator."""
 from collections.abc import Collection, Sequence
 import json
-from typing import Any
+from typing import Any, cast
 
 from ansys.dpf.core import UnitSystem
 import numpy as np
@@ -52,6 +52,149 @@ from .result_definition import FailureMeasureEnum
 from .sampling_point_types import FailureResult, SamplingPoint, SamplingPointFigure
 from .server_helpers import version_equal_or_later
 from .unit_system import get_unit_system
+
+_SAMPLING_POINTS_OUTPUT_PIN = 1
+
+_MULTIPLE_SAMPLING_POINTS_NOT_SUPPORTED = (
+    "Evaluating several sampling points at once requires a DPF server whose composites "
+    "plugin supports it (Ansys 2027 R2 or later). Update the DPF server or "
+    "call get_sampling_point for each element."
+)
+
+
+def _supports_multiple_sampling_points(server: Any) -> bool:
+    """Whether ``composite::evaluate_sampling_point`` can evaluate several shells at once."""
+    # The operator composite::evaluate_sampling_point is available since version 7.0 (2024 R1).
+    # Batch evaluation of multiple sampling points is supported since 2027 R2.
+    if version_equal_or_later(server, "7.0"):
+        operator = dpf.Operator("composite::evaluate_sampling_point", server=server)
+        return _SAMPLING_POINTS_OUTPUT_PIN in operator.specification.outputs
+    return False
+
+
+def _get_sampling_point_evaluator(
+    *,
+    element_scope: dpf.Scoping,
+    combined_criterion: CombinedFailureCriterion,
+    time: float | None,
+    material_operators: MaterialOperators,
+    meshed_region: dpf.MeshedRegion,
+    layup_provider: dpf.Operator,
+    rst_streams_provider: dpf.Operator,
+    unit_system: Any,
+) -> dpf.Operator:
+    """Build the operator network that evaluates the sampling points of ``element_scope``.
+
+    For shell elements, each element of ``element_scope`` is a sampling point. For solid
+    elements, ``element_scope`` defines one sampling point: its first element is the
+    sampling element, and the other elements are the rest of its solid stack.
+
+    Several shell elements can only be evaluated at once if the server supports it
+    (see :func:`_supports_multiple_sampling_points`).
+    """
+    scope_config_reader_op = dpf.Operator("composite::scope_config_reader")
+    scope_config = dpf.DataTree()
+    if time:
+        scope_config.add({"requested_times": [time]})
+    scope_config_reader_op.inputs.scope_configuration(scope_config)
+
+    evaluate_failure_criterion_per_scope_op = dpf.Operator(
+        "composite::evaluate_failure_criterion_per_scope"
+    )
+
+    # Live evaluation is not yet supported
+    evaluate_failure_criterion_per_scope_op.inputs.criterion_configuration(
+        combined_criterion.to_json()
+    )
+
+    evaluate_failure_criterion_per_scope_op.inputs.scope_configuration(
+        scope_config_reader_op.outputs
+    )
+
+    evaluate_failure_criterion_per_scope_op.inputs.element_scoping(element_scope)
+    evaluate_failure_criterion_per_scope_op.inputs.materials_container(
+        material_operators.material_provider.outputs
+    )
+    evaluate_failure_criterion_per_scope_op.inputs.stream_provider(rst_streams_provider)
+    evaluate_failure_criterion_per_scope_op.inputs.mesh(meshed_region)
+    # pylint: disable=protected-access
+    if version_equal_or_later(meshed_region._server, "8.0"):
+        layup_model_context = _get_layup_model_context(layup_provider)
+        evaluate_failure_criterion_per_scope_op.inputs.layup_model_context_type(layup_model_context)
+    else:
+        evaluate_failure_criterion_per_scope_op.inputs.has_layup_provider(True)
+    evaluate_failure_criterion_per_scope_op.inputs.section_data_container(
+        layup_provider.outputs.section_data_container
+    )
+
+    evaluate_failure_criterion_per_scope_op.inputs.material_fields(
+        layup_provider.outputs.material_fields
+    )
+
+    evaluate_failure_criterion_per_scope_op.inputs.mesh_properties_container(
+        layup_provider.outputs.mesh_properties_container
+    )
+
+    evaluate_failure_criterion_per_scope_op.inputs.request_sandwich_results(True)
+
+    sampling_point_evaluator = dpf.Operator("composite::evaluate_sampling_point")
+
+    sampling_point_evaluator.inputs.materials_container(
+        material_operators.material_provider.outputs
+    )
+    sampling_point_evaluator.inputs.material_support(
+        material_operators.material_support_provider.outputs
+    )
+    sampling_point_evaluator.inputs.mesh(meshed_region)
+    sampling_point_evaluator.inputs.stresses_container(
+        evaluate_failure_criterion_per_scope_op.outputs.stresses_container
+    )
+    sampling_point_evaluator.inputs.strains_container(
+        evaluate_failure_criterion_per_scope_op.outputs.strains_container
+    )
+    sampling_point_evaluator.inputs.element_scoping(element_scope)
+    sampling_point_evaluator.inputs.section_data_container(
+        layup_provider.outputs.section_data_container
+    )
+
+    if version_equal_or_later(meshed_region._server, "11.0"):
+        # New input since 2026 R1 (11.0). It is required for the support of solid elements
+        sampling_point_evaluator.inputs.mesh_properties_container(
+            layup_provider.outputs.mesh_properties_container
+        )
+
+    sampling_point_evaluator.inputs.time_id(evaluate_failure_criterion_per_scope_op.outputs.time_id)
+    sampling_point_evaluator.inputs.unit_system(unit_system)
+    sampling_point_evaluator.inputs.failure_container(
+        evaluate_failure_criterion_per_scope_op.outputs.failure_container
+    )
+    sampling_point_evaluator.inputs.extract_max_failure_per_layer(False)
+    sampling_point_evaluator.inputs.check_mechanical_unit_system(False)
+    return sampling_point_evaluator
+
+
+def _evaluate_sampling_points(**network_args: Any) -> list[Any]:
+    """Run the sampling point operator network and return the parsed JSON results.
+
+    ``network_args`` are the arguments of :func:`_get_sampling_point_evaluator`.
+    The result is a list with one entry per sampling point.
+    """
+    sampling_point_evaluator = _get_sampling_point_evaluator(**network_args)
+    # Older servers only provide output pin 0, which holds a single sampling point.
+    output_pin = (
+        _SAMPLING_POINTS_OUTPUT_PIN
+        if _SAMPLING_POINTS_OUTPUT_PIN in sampling_point_evaluator.specification.outputs
+        else 0
+    )
+    sampling_point_to_json_converter = dpf.Operator("composite::convert_sampling_point_to_json")
+    sampling_point_to_json_converter.connect(0, sampling_point_evaluator, output_pin)
+
+    return cast(
+        list[Any],
+        json.loads(
+            sampling_point_to_json_converter.get_output(pin=0, output_type=dpf.types.string)
+        ),
+    )
 
 
 class SamplingPointNew(SamplingPoint):
@@ -133,8 +276,13 @@ class SamplingPointNew(SamplingPoint):
         rst_streams_provider: dpf.Operator,
         default_unit_system: UnitSystem | None = None,
         time: float | None = None,
+        unit_system: Any = None,
     ):
-        """Create a ``SamplingPoint`` object."""
+        """Create a ``SamplingPoint`` object.
+
+        ``unit_system`` is the already resolved unit system of the result file. If it is
+        ``None``, it is read from the result file (or ``default_unit_system`` is used).
+        """
         self._name = name
         self._element_id = element_info.id
         self._element_info = element_info
@@ -150,7 +298,11 @@ class SamplingPointNew(SamplingPoint):
         self._interface_indices: dict[Spot, int] = {}
         self._results: Any = None
         self._is_uptodate = False
-        self._unit_system = get_unit_system(self._rst_streams_provider, default_unit_system)
+        self._unit_system = (
+            unit_system
+            if unit_system is not None
+            else get_unit_system(self._rst_streams_provider, default_unit_system)
+        )
 
     @property
     def name(self) -> str:
@@ -373,104 +525,25 @@ class SamplingPointNew(SamplingPoint):
 
     def run(self) -> None:
         """Build and run the DPF operator network and cache the results."""
-        scope_config_reader_op = dpf.Operator("composite::scope_config_reader")
-        scope_config = dpf.DataTree()
-        if self._time:
-            scope_config.add({"requested_times": [self._time]})
-        scope_config_reader_op.inputs.scope_configuration(scope_config)
-
-        evaluate_failure_criterion_per_scope_op = dpf.Operator(
-            "composite::evaluate_failure_criterion_per_scope"
+        results = _evaluate_sampling_points(
+            element_scope=self._get_full_scope(),
+            combined_criterion=self.combined_criterion,
+            time=self._time,
+            material_operators=self._material_operators,
+            meshed_region=self._meshed_region,
+            layup_provider=self._layup_provider,
+            rst_streams_provider=self._rst_streams_provider,
+            unit_system=self._unit_system,
         )
-
-        # Live evaluation is not yet supported
-        evaluate_failure_criterion_per_scope_op.inputs.criterion_configuration(
-            self.combined_criterion.to_json()
-        )
-
-        evaluate_failure_criterion_per_scope_op.inputs.scope_configuration(
-            scope_config_reader_op.outputs
-        )
-
-        scope = self._get_full_scope()
-        evaluate_failure_criterion_per_scope_op.inputs.element_scoping(scope)
-        evaluate_failure_criterion_per_scope_op.inputs.materials_container(
-            self._material_operators.material_provider.outputs
-        )
-        evaluate_failure_criterion_per_scope_op.inputs.stream_provider(self._rst_streams_provider)
-        evaluate_failure_criterion_per_scope_op.inputs.mesh(self._meshed_region)
-        # pylint: disable=protected-access
-        if version_equal_or_later(self._meshed_region._server, "8.0"):
-            layup_model_context = _get_layup_model_context(self._layup_provider)
-            evaluate_failure_criterion_per_scope_op.inputs.layup_model_context_type(
-                layup_model_context
-            )
-        else:
-            evaluate_failure_criterion_per_scope_op.inputs.has_layup_provider(True)
-        evaluate_failure_criterion_per_scope_op.inputs.section_data_container(
-            self._layup_provider.outputs.section_data_container
-        )
-
-        evaluate_failure_criterion_per_scope_op.inputs.material_fields(
-            self._layup_provider.outputs.material_fields
-        )
-
-        evaluate_failure_criterion_per_scope_op.inputs.mesh_properties_container(
-            self._layup_provider.outputs.mesh_properties_container
-        )
-
-        evaluate_failure_criterion_per_scope_op.inputs.request_sandwich_results(True)
-
-        sampling_point_evaluator = dpf.Operator("composite::evaluate_sampling_point")
-
-        sampling_point_evaluator.inputs.materials_container(
-            self._material_operators.material_provider.outputs
-        )
-        sampling_point_evaluator.inputs.material_support(
-            self._material_operators.material_support_provider.outputs
-        )
-        sampling_point_evaluator.inputs.mesh(self._meshed_region)
-        sampling_point_evaluator.inputs.stresses_container(
-            evaluate_failure_criterion_per_scope_op.outputs.stresses_container
-        )
-        sampling_point_evaluator.inputs.strains_container(
-            evaluate_failure_criterion_per_scope_op.outputs.strains_container
-        )
-        sampling_point_evaluator.inputs.element_scoping(scope)
-        sampling_point_evaluator.inputs.section_data_container(
-            self._layup_provider.outputs.section_data_container
-        )
-
-        if version_equal_or_later(self._meshed_region._server, "11.0"):
-            # New input since 2026 R1 (11.0). It is required for the support of solid elements
-            sampling_point_evaluator.inputs.mesh_properties_container(
-                self._layup_provider.outputs.mesh_properties_container
-            )
-
-        sampling_point_evaluator.inputs.time_id(
-            evaluate_failure_criterion_per_scope_op.outputs.time_id
-        )
-        sampling_point_evaluator.inputs.unit_system(self._unit_system)
-        sampling_point_evaluator.inputs.failure_container(
-            evaluate_failure_criterion_per_scope_op.outputs.failure_container
-        )
-        sampling_point_evaluator.inputs.extract_max_failure_per_layer(False)
-        sampling_point_evaluator.inputs.check_mechanical_unit_system(False)
-
-        sampling_point_to_json_converter = dpf.Operator("composite::convert_sampling_point_to_json")
-        sampling_point_to_json_converter.connect(0, sampling_point_evaluator, 0)
-
-        # update internal members
-        self._results = json.loads(
-            sampling_point_to_json_converter.get_output(pin=0, output_type=dpf.types.string)
-        )
-        if not self._results or len(self._results) == 0:
-            raise RuntimeError(f"Sampling point {self.name} has no results.")
-        if self._results and len(self._results) > 1:
+        if len(results) != 1:
             raise RuntimeError(
-                f"Sampling point {self.name} is scoped to more than one element,"
-                f" which is not yet supported."
+                f"Sampling point {self.name} expected exactly one result, got {len(results)}."
             )
+        self._set_results(results)
+
+    def _set_results(self, results: Any) -> None:
+        """Cache the results (list with one JSON entry) of the sampling point evaluation."""
+        self._results = results
 
         self._spots_per_ply = 0
         if self._results:
@@ -691,3 +764,54 @@ class SamplingPointNew(SamplingPoint):
 
         if not self._results:
             raise RuntimeError(f"Results of sampling point {self.name} are not available.")
+
+
+def _get_shell_sampling_points(
+    *,
+    element_infos: Sequence[ElementInfo],
+    combined_criterion: CombinedFailureCriterion,
+    material_operators: MaterialOperators,
+    meshed_region: dpf.MeshedRegion,
+    layup_provider: dpf.Operator,
+    rst_streams_provider: dpf.Operator,
+    default_unit_system: UnitSystem | None = None,
+    time: float | None = None,
+) -> list[SamplingPointNew]:
+    """Create sampling points for shell elements and evaluate them in one operator run."""
+    if not element_infos:
+        return []
+
+    unit_system = get_unit_system(rst_streams_provider, default_unit_system)
+    sampling_points = []
+    for element_info in element_infos:
+        sampling_point = SamplingPointNew(
+            name=f"Sampling Point - element {element_info.id}",
+            element_info=element_info,
+            combined_criterion=combined_criterion,
+            material_operators=material_operators,
+            meshed_region=meshed_region,
+            layup_provider=layup_provider,
+            rst_streams_provider=rst_streams_provider,
+            default_unit_system=default_unit_system,
+            time=time,
+            unit_system=unit_system,
+        )
+        sampling_points.append(sampling_point)
+
+    scope = dpf.Scoping(location=dpf.locations.elemental)
+    scope.ids = list(dict.fromkeys(element_info.id for element_info in element_infos))
+    results = _evaluate_sampling_points(
+        element_scope=scope,
+        combined_criterion=combined_criterion,
+        time=time,
+        material_operators=material_operators,
+        meshed_region=meshed_region,
+        layup_provider=layup_provider,
+        rst_streams_provider=rst_streams_provider,
+        unit_system=unit_system,
+    )
+    results_by_element_id = {int(entry["element_label"]): entry for entry in results}
+    for sampling_point in sampling_points:
+        # pylint: disable=protected-access
+        sampling_point._set_results([results_by_element_id[sampling_point.element_id]])
+    return sampling_points

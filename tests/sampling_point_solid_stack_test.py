@@ -42,6 +42,7 @@ from ansys.dpf.composites.failure_criteria import (
 )
 from ansys.dpf.composites.layup_info import SolidStackProvider
 from ansys.dpf.composites.result_definition import FailureMeasureEnum
+from ansys.dpf.composites.sampling_point import _supports_multiple_sampling_points
 from ansys.dpf.composites.sampling_point_types import SamplingPoint, SamplingPointFigure
 from ansys.dpf.composites.server_helpers import version_older_than
 
@@ -330,6 +331,16 @@ def test_sampling_point_solid_stack(dpf_server):
     compare_results(
         sampling_point.results[0], ELEMENT_OF_LAYERED_STACK, suffix_for_version(dpf_server)
     )
+
+    if _supports_multiple_sampling_points(dpf_server):
+        [batch_sampling_point] = composite_model.get_sampling_points(
+            combined_criterion=get_fc(), element_ids=[ELEMENT_OF_LAYERED_STACK], time=1
+        )
+        compare_results(
+            batch_sampling_point.results[0],
+            ELEMENT_OF_LAYERED_STACK,
+            suffix_for_version(dpf_server),
+        )
 
 
 def test_sampling_point_solid_stack_with_dropoffs(dpf_server):
